@@ -1,0 +1,20 @@
+# Local MongoDB for development and the integration tests (`cargo test`).
+#   docker compose up -d --wait
+services:
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: pass
+    # Throwaway data: tests create a database per test and never drop it.
+    tmpfs:
+      - /data/db
+    ports:
+      - 127.0.0.1:27017:27017
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

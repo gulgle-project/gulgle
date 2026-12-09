@@ -3,16 +3,25 @@ name: Build Server Image
 on:
   push:
     branches: [main]
+  # Pull requests only check that the image builds; nothing is pushed.
+  pull_request:
+    paths:
+      - apps/server-rs/**
+      - .github/workflows/build-server-image.yaml
 
 jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Log in to Docker Hub
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
         uses: docker/login-action@f4ef78c080cd8ba55a85445d5b36e214a81df20a
         with:
           registry: ghcr.io
@@ -27,20 +36,18 @@ jobs:
           tags: |
             type=raw,value={{date 'YYYYMMDDHHmmss'}}
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          platforms: linux/arm64
 
+      # The Rust server (apps/server-rs), amd64 only.
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: ./apps/server/Dockerfile
-          push: true
+          context: apps/server-rs
+          file: apps/server-rs/Dockerfile
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
