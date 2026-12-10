@@ -96,3 +96,31 @@ jobs:
 
       - name: Build extension
         run: pnpm build:extension
+
+  rust-server:
+    name: Rust Server
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/server-rs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Installs the toolchain from rust-toolchain.toml and caches the build.
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-workspaces: apps/server-rs
+
+      - name: Start MongoDB
+        run: docker compose up -d --wait
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
