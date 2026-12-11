@@ -88,9 +88,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build server
-        run: pnpm --filter gulgle-server build
-
       - name: Build web app
         run: pnpm --filter gulgle-web build
 
