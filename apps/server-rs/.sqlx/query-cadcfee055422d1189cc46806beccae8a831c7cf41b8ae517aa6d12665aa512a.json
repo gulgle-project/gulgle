@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO users (provider, external_id, display_name, email) VALUES ($1, $2, $3, $4)\n         ON CONFLICT (provider, external_id)\n             DO UPDATE SET display_name = excluded.display_name, email = excluded.email\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cadcfee055422d1189cc46806beccae8a831c7cf41b8ae517aa6d12665aa512a"
+}

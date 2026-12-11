@@ -1,6 +1,7 @@
 # Moving the sync server from MongoDB to PostgreSQL
 
-Status: plan approved, not started.
+Status: implemented in `apps/server-rs` (phases 1 to 3); production cutover
+pending.
 
 ## Goal
 
@@ -179,13 +180,12 @@ insert or update.
 ## Stack changes
 
 - Add `sqlx` 0.9 with `runtime-tokio`, `postgres`, `migrate`, `macros`,
-  `chrono`, `uuid` and `json`, matching misc-service. Use rustls through the
-  existing aws-lc provider, or no TLS, since the database is on the stack's
-  internal network.
+  `chrono`, `uuid` and `json`, matching misc-service. No TLS: the database is
+  on the stack's internal network.
 - Use compile-time checked `query!`/`query_as!` macros, with the `.sqlx/`
   offline cache committed. CI and the Docker build compile with
-  `SQLX_OFFLINE=true`, and CI runs `cargo sqlx prepare --check -- --all-targets`
-  so a stale cache fails.
+  `SQLX_OFFLINE=true`, so a query missing from the cache fails the build, and
+  the tests run every query against a real database.
 - Embed migrations with `sqlx::migrate!()` and run them at startup, before
   listening. This replaces `prepare_database`.
 - Replace `bson::DateTime` with `chrono::DateTime<Utc>` in models and DTOs. The
@@ -201,9 +201,9 @@ The importer is a module in the server, used for one release:
 - If `MONGO_IMPORT_URL` is set, the server imports at startup, after the
   migrations and before it listens.
 - It runs in one Postgres transaction and records completion in an
-  `import_state` table. If that row exists, it does nothing, so restarts and
-  forgotten env vars are harmless. If any other table already has rows, it
-  refuses to run.
+  `mongo_import` table. If that row exists, it does nothing, so restarts and
+  forgotten env vars are harmless. If `users` already has rows, it refuses
+  to run.
 - What it copies:
 
   | MongoDB              | PostgreSQL               | Notes                                                                                                             |
@@ -216,8 +216,9 @@ The importer is a module in the server, used for one release:
   `auth` isn't copied, so logins in flight during the cutover have to be
   started again.
 
-- Before committing, it logs the number of rows read and written per
-  collection, and fails on any mismatch it can't explain.
+- Any row it can't decode or insert fails the whole import, naming the
+  document. So does an imported session without a record of its current
+  token. It logs the number of rows imported per table.
 - Reusing the Rust models means decoding already handles every legacy shape
   the server reads today.
 
@@ -265,22 +266,20 @@ refresh token rotated after the cutover have to log in again.
 1. **Postgres store.**
    - Migration, sqlx, the new queries.
    - `PgRefreshSessionStore`.
-   - Handlers moved off `Collection<T>` onto a small `db` module with one
-     function per query.
+   - Handlers run their queries directly, as they did with MongoDB.
    - The background expiry task.
    - Every existing integration test passes against Postgres; `#[sqlx::test]`
      gives each test a fresh migrated database, which replaces the
      `test_<uuid>` Mongo databases.
 2. **Importer.**
-   - `MONGO_IMPORT_URL`, `import_state`, the mapping above.
+   - `MONGO_IMPORT_URL`, `mongo_import`, the mapping above.
    - Tests that seed MongoDB with every legacy shape (numeric `externalId`, no
      `displayName`, orphaned settings, revoked and expired families) and check
      the result, including refreshing with an imported refresh token.
 3. **Dev, CI and image.**
    - `docker-compose.yaml` gets `postgres:18` and keeps `mongo` for the
      importer tests until phase 5.
-   - CI: `cargo sqlx prepare --check`, `SQLX_OFFLINE=true`, and
-     `DATABASE_URL` for the tests.
+   - CI: `SQLX_OFFLINE=true`, and `DATABASE_URL` for the tests.
    - Dockerfile: copy `.sqlx`, set `SQLX_OFFLINE=true`.
 4. **Production cutover**, as above, in the infrastructure repo.
 5. **Cleanup**, after about two weeks without a rollback:
@@ -297,14 +296,16 @@ infrastructure repo. Phase 5 is one PR in each.
 ## Risks
 
 - **A wrong id mapping silently detaches settings from users.** Mitigations:
-  - The importer fails on unexplained count mismatches.
+  - The importer stops on any row it can't import. It only skips settings and
+    sessions of users that don't exist, and logs each one.
   - The step 3 checks.
   - Rollback stays available while MongoDB is kept.
 - **The VPS has little memory.** Postgres 18 with default settings uses about
   30-50 MB idle, less than the capped MongoDB.
-- **sqlx offline cache drift.** CI's `prepare --check` catches it.
+- **sqlx offline cache drift.** CI compiles offline, so a query missing from
+  the cache fails it.
 - **The import runs on every startup until phase 5.** It's a no-op after the
-  first success because of `import_state`, but the env var should still go
+  first success because of `mongo_import`, but the env var should still go
   away in phase 5.
 
 ## Decisions

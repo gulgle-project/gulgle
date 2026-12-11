@@ -6,9 +6,11 @@ ARG CARGO_BUILD_JOBS=default
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 WORKDIR /app
+# Checked queries compile against the committed .sqlx cache, not a database.
+ENV SQLX_OFFLINE=true
 
 # Build the dependencies in their own layer, so code changes reuse it.
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY Cargo.toml Cargo.lock rust-toolchain.toml build.rs ./
 RUN mkdir src && \
   echo "fn main() {}" > src/main.rs && \
   touch src/lib.rs && \
@@ -16,6 +18,8 @@ RUN mkdir src && \
   rm -rf src
 
 COPY src src
+COPY migrations migrations
+COPY .sqlx .sqlx
 # cargo skips files older than the cached build; make sure ours count as new.
 RUN touch src/main.rs src/lib.rs && \
   cargo build --release --locked

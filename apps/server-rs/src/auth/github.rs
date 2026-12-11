@@ -5,8 +5,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use bson::oid::ObjectId;
-use bson::{Bson, DateTime, doc};
+use chrono::Utc;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Url;
 use serde::Deserialize;
@@ -14,7 +13,9 @@ use sha2::{Digest, Sha256};
 
 use super::cookies::{AUTH_CODE_COOKIE, CookieJar, get_cookie};
 use super::jwt;
-use crate::models::{AuthEntity, PROVIDER_GITHUB, Platform, User};
+use uuid::Uuid;
+
+use crate::models::{PROVIDER_GITHUB, Platform};
 use crate::state::{AUTH_TTL, SharedState};
 
 const GITHUB_API_VERSION: &str = "2026-03-10";
@@ -62,14 +63,16 @@ async fn start_login(state: &SharedState, query: LoginQuery) -> anyhow::Result<(
     rand::fill(&mut verifier);
     let code_verifier = URL_SAFE_NO_PAD.encode(verifier);
     let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-    let auth = AuthEntity {
-        provider: PROVIDER_GITHUB.into(),
+    let auth_code = Uuid::new_v4().to_string();
+    sqlx::query!(
+        "INSERT INTO oauth_logins (auth_code, provider, code_verifier, platform) VALUES ($1, $2, $3, $4)",
+        auth_code,
+        PROVIDER_GITHUB,
         code_verifier,
-        auth_code: uuid::Uuid::new_v4().to_string(),
-        platform,
-        created_at: DateTime::now(),
-    };
-    state.auth().insert_one(&auth).await?;
+        platform.as_str(),
+    )
+    .execute(&state.db)
+    .await?;
 
     let config = &state.config;
     let mut url = Url::parse(&format!("{}/login/oauth/authorize", config.github_oauth_url))?;
@@ -82,8 +85,8 @@ async fn start_login(state: &SharedState, query: LoginQuery) -> anyhow::Result<(
         .append_pair("code_challenge_method", "S256")
         // The auth code is unguessable and also sits in the HttpOnly cookie,
         // so it doubles as the state value that binds the callback to it.
-        .append_pair("state", &auth.auth_code);
-    Ok((url.into(), auth.auth_code))
+        .append_pair("state", &auth_code);
+    Ok((url.into(), auth_code))
 }
 
 #[derive(Deserialize)]
@@ -115,21 +118,25 @@ pub async fn callback(
     let Some(code) = query.code else {
         return rejected("missing OAuth code parameter");
     };
-    // Deleting on lookup makes every login flow single-use. The TTL index only
-    // removes expired logins eventually, so the cutoff is checked here too.
-    let cutoff = DateTime::from_millis(DateTime::now().timestamp_millis() - AUTH_TTL.as_millis() as i64);
-    let auth = match state
-        .auth()
-        .find_one_and_delete(doc! { "auth_code": auth_code, "createdAt": { "$gte": cutoff } })
-        .await
-    {
+    // Deleting on lookup makes every login flow single-use. Expired logins are
+    // only deleted periodically, so the cutoff is checked here.
+    let auth = sqlx::query_as!(
+        PendingLogin,
+        "DELETE FROM oauth_logins WHERE auth_code = $1 AND created_at >= $2
+         RETURNING provider, code_verifier, platform",
+        auth_code,
+        Utc::now() - AUTH_TTL,
+    )
+    .fetch_optional(&state.db)
+    .await;
+    let auth = match auth {
         Ok(Some(auth)) => auth,
         Ok(None) => return rejected("unknown, expired or already used auth code"),
         Err(error) => return failed(error.into()),
     };
 
     match finish_login(&state, &code, &auth).await {
-        Ok((user_id, platform)) => match issue_session(&state, &user_id, platform, &headers).await {
+        Ok((user_id, platform)) => match issue_session(&state, user_id, platform, &headers).await {
             Ok(response) => response,
             Err(error) => failed(error),
         },
@@ -142,7 +149,13 @@ fn failed(error: anyhow::Error) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, "Login failed").into_response()
 }
 
-async fn finish_login(state: &SharedState, code: &str, auth: &AuthEntity) -> anyhow::Result<(String, Platform)> {
+struct PendingLogin {
+    provider: String,
+    code_verifier: String,
+    platform: String,
+}
+
+async fn finish_login(state: &SharedState, code: &str, auth: &PendingLogin) -> anyhow::Result<(Uuid, Platform)> {
     if auth.provider != PROVIDER_GITHUB {
         bail!("OAuth Error invalid provider: {}", auth.provider);
     }
@@ -155,50 +168,19 @@ async fn finish_login(state: &SharedState, code: &str, auth: &AuthEntity) -> any
     let display_name = github_user.name.filter(|name| !name.is_empty());
     let email = github_user.email.filter(|email| !email.is_empty());
 
-    let mut external_ids = vec![Bson::String(external_id.clone())];
-    if let Ok(legacy) = external_id.parse::<i64>() {
-        external_ids.push(Bson::Int64(legacy));
-    }
-    let users = state.users();
-    let existing = users
-        .find_one(doc! { "provider": PROVIDER_GITHUB, "externalId": { "$in": external_ids } })
-        .await?;
-
-    let id = match existing {
-        None => {
-            tracing::info!("Creating new user...");
-            let user = User {
-                id: None,
-                provider: PROVIDER_GITHUB.into(),
-                external_id: Bson::String(external_id),
-                display_name,
-                email,
-            };
-            users
-                .insert_one(&user)
-                .await?
-                .inserted_id
-                .as_object_id()
-                .context("inserted user has no ObjectId")?
-        }
-        Some(user) => {
-            tracing::info!("User found, using existing ID");
-            let id: ObjectId = user.id.context("User found without ID")?;
-            // Update if out of date; also moves legacy numeric ids to strings.
-            users
-                .update_one(
-                    doc! { "_id": id },
-                    doc! { "$set": {
-                        "externalId": external_id,
-                        "displayName": display_name,
-                        "email": email,
-                    } },
-                )
-                .await?;
-            id
-        }
-    };
-    Ok((id.to_hex(), auth.platform))
+    let id = sqlx::query_scalar!(
+        "INSERT INTO users (provider, external_id, display_name, email) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (provider, external_id)
+             DO UPDATE SET display_name = excluded.display_name, email = excluded.email
+         RETURNING id",
+        PROVIDER_GITHUB,
+        external_id,
+        display_name,
+        email,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    Ok((id, Platform::from_db(&auth.platform)))
 }
 
 async fn exchange_code(state: &SharedState, code: &str, code_verifier: &str) -> anyhow::Result<String> {
@@ -255,11 +237,11 @@ async fn fetch_github_user(state: &SharedState, access_token: &str) -> anyhow::R
 
 async fn issue_session(
     state: &SharedState,
-    user_id: &str,
+    user_id: Uuid,
     platform: Platform,
     headers: &HeaderMap,
 ) -> anyhow::Result<Response> {
-    let token = jwt::create_token(&state.config.jwt_key, user_id)?;
+    let token = jwt::create_token(&state.config.jwt_key, &user_id.to_string())?;
     let refresh_token = state.refresh_tokens.create(user_id).await?;
     let location = match platform {
         Platform::Ios => format!(

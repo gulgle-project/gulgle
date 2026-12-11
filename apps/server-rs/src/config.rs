@@ -10,7 +10,9 @@ const MIN_JWT_KEY_BYTES: usize = 32;
 pub struct Config {
     pub listen_host: String,
     pub listen_port: u16,
-    pub mongo_url: String,
+    pub database_url: String,
+    /// Set during the move from MongoDB: the database to import at startup.
+    pub mongo_import_url: Option<String>,
     pub base_url: String,
     pub base_frontend_url: String,
     /// HS256 key: the base64-decoded `JWT_SECRET`.
@@ -48,7 +50,8 @@ impl Config {
         Ok(Self {
             listen_host: require("LISTEN_HOST")?,
             listen_port,
-            mongo_url: require("MONGO_URL")?,
+            database_url: require("DATABASE_URL")?,
+            mongo_import_url: lookup("MONGO_IMPORT_URL").filter(|value| !value.is_empty()),
             base_url: require("BASE_URL")?,
             base_frontend_url: require("BASE_FRONTEND_URL")?,
             jwt_key: decode_jwt_secret(&require("JWT_SECRET")?)?,
@@ -83,7 +86,7 @@ mod tests {
             let value = match name {
                 "LISTEN_HOST" => "127.0.0.1",
                 "LISTEN_PORT" => "8080",
-                "MONGO_URL" => "mongodb://localhost/test",
+                "DATABASE_URL" => "postgres://localhost/gulgle",
                 "BASE_URL" => "http://localhost:8080",
                 "BASE_FRONTEND_URL" => "http://localhost:5173",
                 "JWT_SECRET" => secret,

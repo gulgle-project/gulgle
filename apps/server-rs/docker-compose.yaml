@@ -1,6 +1,23 @@
-# Local MongoDB for development and the integration tests (`cargo test`).
+# Local databases for development and the tests (`cargo test`).
 #   docker compose up -d --wait
 services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+    # Throwaway data: `sqlx::test` creates a database per test.
+    tmpfs:
+      - /var/lib/postgresql
+    ports:
+      - 127.0.0.1:${POSTGRES_PORT:-5432}:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # Only for the MongoDB import tests; remove together with the importer.
   mongo:
     image: mongo:8.0
     restart: unless-stopped
@@ -8,7 +25,6 @@ services:
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
       MONGO_INITDB_ROOT_PASSWORD: pass
-    # Throwaway data: tests create a database per test and never drop it.
     tmpfs:
       - /data/db
     ports:
