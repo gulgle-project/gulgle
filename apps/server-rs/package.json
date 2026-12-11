@@ -1,0 +1,9 @@
+{
+  "name": "gulgle-server",
+  "private": true,
+  "description": "Runs the Rust sync server through cargo, for the root dev and build scripts.",
+  "scripts": {
+    "build": "cargo build --release --locked",
+    "dev": "cargo run"
+  }
+}

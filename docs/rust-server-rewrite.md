@@ -256,9 +256,9 @@ phase leaves the branch green.
      `cargo clippy -D warnings` and `cargo test`, with the toolchain and cache
      from `actions-rust-lang/setup-rust-toolchain`. Remove the server from the
      Node build job at cutover.
-8. **Cutover on the branch.** Delete `apps/server`, move `apps/server-rs` to
-   `apps/server`, and update `docker-compose.yaml`, the README and the lockfile.
-   Open the PR.
+8. **Cutover** (done, in its own PR after the deploy). Deleted `apps/server`;
+   the Rust server stays in `apps/server-rs`, with a `package.json` that keeps
+   `pnpm dev:server` and `pnpm build:server` working.
 9. **Deploy.** Steps before switching:
    - Confirm the production `JWT_SECRET` is valid base64 that decodes to at
      least 32 bytes. If it isn't, replace it with `openssl rand -base64 32`.
