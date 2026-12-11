@@ -100,6 +100,12 @@ jobs:
     defaults:
       run:
         working-directory: apps/server-rs
+    env:
+      # sqlx::test creates a database per test on the compose Postgres.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # Compile the checked queries from the committed .sqlx cache, like the
+      # image build, so a stale cache fails here.
+      SQLX_OFFLINE: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -110,7 +116,8 @@ jobs:
         with:
           cache-workspaces: apps/server-rs
 
-      - name: Start MongoDB
+      # Postgres, and MongoDB for the import tests.
+      - name: Start databases
         run: docker compose up -d --wait
 
       - name: Check formatting

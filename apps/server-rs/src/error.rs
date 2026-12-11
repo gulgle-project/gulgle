@@ -17,8 +17,8 @@ pub enum AppError {
     Internal(#[from] anyhow::Error),
 }
 
-impl From<mongodb::error::Error> for AppError {
-    fn from(error: mongodb::error::Error) -> Self {
+impl From<sqlx::Error> for AppError {
+    fn from(error: sqlx::Error) -> Self {
         Self::Internal(error.into())
     }
 }

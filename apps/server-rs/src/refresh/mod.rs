@@ -1,4 +1,4 @@
-mod mongo;
+mod postgres;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -6,31 +6,29 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use bson::DateTime;
-use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
-pub use mongo::{MongoRefreshSessionStore, ensure_refresh_session_indexes};
+pub use postgres::PgRefreshSessionStore;
 
 pub const ACCESS_TOKEN_TTL: Duration = Duration::from_secs(15 * 60);
 pub const REFRESH_TOKEN_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RefreshTokenRecord {
     pub selector: String,
     pub token_hash: String,
-    pub family_id: String,
-    pub expires_at: DateTime,
-    pub created_at: DateTime,
+    pub family_id: Uuid,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RefreshTokenReplacement {
     pub selector: String,
     pub token_hash: String,
-    pub created_at: DateTime,
+    pub created_at: DateTime<Utc>,
 }
 
 /// A refresh token family is one login session: the chain of refresh tokens
@@ -38,21 +36,19 @@ pub struct RefreshTokenReplacement {
 /// `current` (most recently issued) token is valid. If an older token from the
 /// chain is ever presented again, it has been replayed - likely stolen - and
 /// the whole family is revoked, ending that session on every copy of the token.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RefreshTokenFamily {
-    pub family_id: String,
-    pub user_id: String,
-    pub expires_at: DateTime,
-    pub created_at: DateTime,
+    pub family_id: Uuid,
+    pub user_id: Uuid,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
     pub current: RefreshTokenReplacement,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_at: Option<DateTime>,
+    pub revoked_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshRotation {
-    Rotated { user_id: String },
+    Rotated { user_id: Uuid },
     Rejected,
 }
 
@@ -72,19 +68,19 @@ pub trait RefreshSessionStore: Send + Sync {
         &self,
         current: TokenRef<'_>,
         replacement: &RefreshTokenReplacement,
-        now: DateTime,
+        now: DateTime<Utc>,
     ) -> impl Future<Output = anyhow::Result<RefreshRotation>> + Send;
 
-    fn revoke(&self, token: TokenRef<'_>, now: DateTime) -> impl Future<Output = anyhow::Result<()>> + Send;
+    fn revoke(&self, token: TokenRef<'_>, now: DateTime<Utc>) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rotated {
     pub token: String,
-    pub user_id: String,
+    pub user_id: Uuid,
 }
 
-pub type Clock = Arc<dyn Fn() -> DateTime + Send + Sync>;
+pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 
 pub struct RefreshTokenService<S> {
     store: S,
@@ -93,7 +89,7 @@ pub struct RefreshTokenService<S> {
 
 impl<S: RefreshSessionStore> RefreshTokenService<S> {
     pub fn new(store: S) -> Self {
-        Self::with_clock(store, Arc::new(DateTime::now))
+        Self::with_clock(store, Arc::new(Utc::now))
     }
 
     pub fn with_clock(store: S, now: Clock) -> Self {
@@ -104,15 +100,15 @@ impl<S: RefreshSessionStore> RefreshTokenService<S> {
         &self.store
     }
 
-    pub async fn create(&self, user_id: &str) -> anyhow::Result<String> {
+    pub async fn create(&self, user_id: Uuid) -> anyhow::Result<String> {
         let token = OpaqueToken::generate();
         let now = (self.now)();
-        let expires_at = add(now, REFRESH_TOKEN_TTL);
-        let family_id = uuid::Uuid::new_v4().to_string();
+        let expires_at = now + REFRESH_TOKEN_TTL;
+        let family_id = Uuid::new_v4();
         let token_hash = hash_token(&token.value);
         let family = RefreshTokenFamily {
-            family_id: family_id.clone(),
-            user_id: user_id.to_string(),
+            family_id,
+            user_id,
             created_at: now,
             expires_at,
             current: RefreshTokenReplacement {
@@ -217,15 +213,13 @@ pub fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-fn add(time: DateTime, duration: Duration) -> DateTime {
-    DateTime::from_millis(time.timestamp_millis() + duration.as_millis() as i64)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    const USER: Uuid = Uuid::from_u128(123);
 
     #[derive(Default)]
     struct State {
@@ -234,7 +228,7 @@ mod tests {
     }
 
     /// Each operation holds the lock for its whole duration, so it is atomic
-    /// like the compare-and-set the Mongo store relies on.
+    /// like the conditional update the Postgres store relies on.
     #[derive(Default)]
     struct MemoryStore(Mutex<State>);
 
@@ -250,7 +244,7 @@ mod tests {
             &self,
             current: TokenRef<'_>,
             replacement: &RefreshTokenReplacement,
-            now: DateTime,
+            now: DateTime<Utc>,
         ) -> anyhow::Result<RefreshRotation> {
             let mut state = self.0.lock().unwrap();
             if let Some(family) = state.families.iter_mut().find(|family| {
@@ -260,8 +254,7 @@ mod tests {
                     && family.expires_at > now
             }) {
                 family.current = replacement.clone();
-                let (family_id, expires_at, user_id) =
-                    (family.family_id.clone(), family.expires_at, family.user_id.clone());
+                let (family_id, expires_at, user_id) = (family.family_id, family.expires_at, family.user_id);
                 state.tokens.push(RefreshTokenRecord {
                     selector: replacement.selector.clone(),
                     token_hash: replacement.token_hash.clone(),
@@ -275,22 +268,22 @@ mod tests {
             Ok(RefreshRotation::Rejected)
         }
 
-        async fn revoke(&self, token: TokenRef<'_>, now: DateTime) -> anyhow::Result<()> {
+        async fn revoke(&self, token: TokenRef<'_>, now: DateTime<Utc>) -> anyhow::Result<()> {
             revoke_family_of(&mut self.0.lock().unwrap(), token, now);
             Ok(())
         }
     }
 
-    fn revoke_family_of(state: &mut State, token: TokenRef<'_>, now: DateTime) {
+    fn revoke_family_of(state: &mut State, token: TokenRef<'_>, now: DateTime<Utc>) {
         let family_id = state
             .tokens
             .iter()
             .find(|record| record.selector == token.selector && record.token_hash == token.token_hash)
-            .map(|record| record.family_id.clone());
+            .map(|record| record.family_id);
         if let Some(family) = state
             .families
             .iter_mut()
-            .find(|family| Some(&family.family_id) == family_id.as_ref())
+            .find(|family| Some(family.family_id) == family_id)
         {
             family.revoked_at.get_or_insert(now);
         }
@@ -307,9 +300,9 @@ mod tests {
     #[tokio::test]
     async fn rotates_a_valid_refresh_token_and_preserves_its_user() {
         let service = service();
-        let token = service.create("user-123").await.unwrap();
+        let token = service.create(USER).await.unwrap();
         let rotated = service.rotate(Some(&token)).await.unwrap().unwrap();
-        assert_eq!(rotated.user_id, "user-123");
+        assert_eq!(rotated.user_id, USER);
         assert_ne!(rotated.token, token);
         let state = state(&service);
         assert_eq!(state.tokens.len(), 2);
@@ -319,7 +312,7 @@ mod tests {
     #[tokio::test]
     async fn stores_only_a_sha256_hash_of_an_opaque_token_with_256_bits_of_secret_entropy() {
         let service = service();
-        let token = service.create("user-123").await.unwrap();
+        let token = service.create(USER).await.unwrap();
         let secret = token.split('.').nth(1).unwrap();
         assert_eq!(URL_SAFE_NO_PAD.decode(secret).unwrap().len(), 32);
         let state = state(&service);
@@ -329,12 +322,12 @@ mod tests {
 
     #[tokio::test]
     async fn expires_a_whole_refresh_family_after_its_bounded_lifetime() {
-        let now = Arc::new(Mutex::new(DateTime::parse_rfc3339_str("2026-01-01T00:00:00Z").unwrap()));
+        let now = Arc::new(Mutex::new("2026-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()));
         let clock_now = now.clone();
         let service =
             RefreshTokenService::with_clock(MemoryStore::default(), Arc::new(move || *clock_now.lock().unwrap()));
-        let token = service.create("user-123").await.unwrap();
-        let later = add(*now.lock().unwrap(), REFRESH_TOKEN_TTL + Duration::from_millis(1));
+        let token = service.create(USER).await.unwrap();
+        let later = *now.lock().unwrap() + REFRESH_TOKEN_TTL + Duration::from_millis(1);
         *now.lock().unwrap() = later;
         assert_eq!(service.rotate(Some(&token)).await.unwrap(), None);
     }
@@ -342,7 +335,7 @@ mod tests {
     #[tokio::test]
     async fn replay_revokes_the_entire_family() {
         let service = service();
-        let token = service.create("user-123").await.unwrap();
+        let token = service.create(USER).await.unwrap();
         let rotated = service.rotate(Some(&token)).await.unwrap().unwrap();
         assert_eq!(service.rotate(Some(&token)).await.unwrap(), None);
         assert_eq!(service.rotate(Some(&rotated.token)).await.unwrap(), None);
@@ -354,7 +347,7 @@ mod tests {
         let store = Arc::new(MemoryStore::default());
         let instance_a = RefreshTokenService::new(SharedStore(store.clone()));
         let instance_b = RefreshTokenService::new(SharedStore(store.clone()));
-        let token = instance_a.create("user-123").await.unwrap();
+        let token = instance_a.create(USER).await.unwrap();
 
         // These services have no shared in-process lock. Exactly one CAS can replace
         // the family current token; the loser then atomically revokes that family.
@@ -386,12 +379,12 @@ mod tests {
             &self,
             current: TokenRef<'_>,
             replacement: &RefreshTokenReplacement,
-            now: DateTime,
+            now: DateTime<Utc>,
         ) -> anyhow::Result<RefreshRotation> {
             self.0.rotate(current, replacement, now).await
         }
 
-        async fn revoke(&self, token: TokenRef<'_>, now: DateTime) -> anyhow::Result<()> {
+        async fn revoke(&self, token: TokenRef<'_>, now: DateTime<Utc>) -> anyhow::Result<()> {
             self.0.revoke(token, now).await
         }
     }

@@ -1,14 +1,13 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use bson::oid::ObjectId;
-use bson::{DateTime, doc};
-use mongodb::error::{ErrorKind, WriteFailure};
+use chrono::{DateTime, SubsecRound, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sqlx::types::Json as Jsonb;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::models::{BuiltInBang, CustomBang, Settings};
+use crate::models::{BuiltInBang, CustomBang};
 use crate::state::SharedState;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -16,48 +15,49 @@ use crate::state::SharedState;
 pub struct SettingsDto {
     #[serde(default)]
     custom_bangs: Vec<CustomBang>,
+    // The Node server validated this with `z.union([BuiltIn, Custom])`, whose
+    // first (non-strict) member matched and stripped `c`, so a stored default
+    // bang never has it. Keep that: clients don't depend on it.
     #[serde(default)]
     default_bang: Option<BuiltInBang>,
     #[serde(serialize_with = "serialize_js_date", deserialize_with = "deserialize_js_date")]
-    last_modified: DateTime,
-}
-
-impl From<Settings> for SettingsDto {
-    fn from(settings: Settings) -> Self {
-        Self {
-            custom_bangs: settings.custom_bangs,
-            default_bang: settings.default_bang,
-            last_modified: settings.last_modified,
-        }
-    }
+    last_modified: DateTime<Utc>,
 }
 
 pub async fn pull(State(state): State<SharedState>, AuthUser(user_id): AuthUser) -> AppResult<Json<SettingsDto>> {
-    require_existing_user(&state, &user_id).await?;
-
-    let settings = state.settings();
-    if let Some(stored) = settings.find_one(doc! { "userId": &user_id }).await? {
-        return Ok(Json(stored.into()));
-    }
-
-    // If no settings exist, create default settings
-    let defaults = Settings {
-        id: None,
-        user_id: user_id.clone(),
-        custom_bangs: Vec::new(),
-        default_bang: None,
-        last_modified: DateTime::now(),
+    let select = async || {
+        sqlx::query!(
+            r#"SELECT custom_bangs AS "custom_bangs: Jsonb<Vec<CustomBang>>",
+                      default_bang AS "default_bang: Jsonb<BuiltInBang>",
+                      last_modified
+               FROM settings WHERE user_id = $1"#,
+            user_id,
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map(|row| {
+            row.map(|row| SettingsDto {
+                custom_bangs: row.custom_bangs.0,
+                default_bang: row.default_bang.map(|bang| bang.0),
+                last_modified: row.last_modified,
+            })
+        })
     };
-    match settings.insert_one(&defaults).await {
-        Ok(_) => Ok(Json(defaults.into())),
-        // A concurrent pull created them first.
-        Err(error) if is_duplicate_key(&error) => settings
-            .find_one(doc! { "userId": &user_id })
-            .await?
-            .map(|stored| Json(stored.into()))
-            .ok_or(AppError::NotFound),
-        Err(error) => Err(error.into()),
+    if let Some(stored) = select().await? {
+        return Ok(Json(stored));
     }
+
+    // If no settings exist, create default settings. A concurrent pull may
+    // have created them first; then this inserts nothing and both return theirs.
+    sqlx::query!(
+        "INSERT INTO settings (user_id, last_modified) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING",
+        user_id,
+        now_millis(),
+    )
+    .execute(&state.db)
+    .await
+    .map_err(unless_user_deleted)?;
+    select().await?.map(Json).ok_or(AppError::NotFound)
 }
 
 pub async fn push(
@@ -66,66 +66,48 @@ pub async fn push(
     body: Bytes,
 ) -> AppResult<Json<SettingsDto>> {
     let input: SettingsDto = serde_json::from_slice(&body).map_err(|_| AppError::BadRequest("Invalid settings"))?;
-    require_existing_user(&state, &user_id).await?;
 
-    let settings = state.settings();
-    // One conditional write, so two concurrent pushes cannot both pass the
-    // conflict check: a stored version newer than the pushed one wins.
-    let update_if_not_newer = async || {
-        settings
-            .find_one_and_update(
-                doc! { "userId": &user_id, "lastModified": { "$lte": input.last_modified } },
-                doc! { "$set": {
-                    "customBangs": bson::to_bson(&input.custom_bangs).map_err(anyhow::Error::from)?,
-                    "defaultBang": bson::to_bson(&input.default_bang).map_err(anyhow::Error::from)?,
-                    "lastModified": input.last_modified,
-                } },
-            )
-            .await
-            .map(|updated| updated.is_some())
-            .map_err(AppError::from)
-    };
-
-    if update_if_not_newer().await? {
-        return Ok(Json(input));
-    }
-    let created = Settings {
-        id: None,
-        user_id: user_id.clone(),
-        custom_bangs: input.custom_bangs.clone(),
-        default_bang: input.default_bang.clone(),
-        last_modified: input.last_modified,
-    };
-    match settings.insert_one(&created).await {
-        Ok(_) => Ok(Json(input)),
-        // The settings exist. The update missed either because they are newer,
-        // or because a concurrent push created them after it ran.
-        Err(error) if is_duplicate_key(&error) => match update_if_not_newer().await? {
-            true => Ok(Json(input)),
-            false => Err(AppError::Conflict),
-        },
-        Err(error) => Err(error.into()),
+    // One statement, so two concurrent pushes cannot both pass the conflict
+    // check: a stored version newer than the pushed one wins.
+    let written = sqlx::query_scalar!(
+        "INSERT INTO settings (user_id, custom_bangs, default_bang, last_modified) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id) DO UPDATE
+             SET custom_bangs = excluded.custom_bangs,
+                 default_bang = excluded.default_bang,
+                 last_modified = excluded.last_modified
+             WHERE settings.last_modified <= excluded.last_modified
+         RETURNING user_id",
+        user_id,
+        Jsonb(&input.custom_bangs) as _,
+        input.default_bang.as_ref().map(Jsonb) as _,
+        input.last_modified,
+    )
+    .fetch_optional(&state.db)
+    .await
+    .map_err(unless_user_deleted)?;
+    match written {
+        Some(_) => Ok(Json(input)),
+        None => Err(AppError::Conflict),
     }
 }
 
-/// An access token outlives account deletion by up to its TTL.
-async fn require_existing_user(state: &SharedState, user_id: &str) -> AppResult<()> {
-    let Ok(id) = ObjectId::parse_str(user_id) else {
-        return Err(AppError::Unauthorized);
-    };
-    match state.users().find_one(doc! { "_id": id }).await? {
-        Some(_) => Ok(()),
-        None => Err(AppError::Unauthorized),
+/// An access token outlives account deletion by up to its TTL; writing for a
+/// deleted user violates the foreign key.
+fn unless_user_deleted(error: sqlx::Error) -> AppError {
+    match error.as_database_error() {
+        Some(database_error) if database_error.is_foreign_key_violation() => AppError::Unauthorized,
+        _ => error.into(),
     }
 }
 
-fn is_duplicate_key(error: &mongodb::error::Error) -> bool {
-    matches!(&*error.kind, ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11000)
+/// JavaScript dates have millisecond precision; Postgres keeps microseconds.
+fn now_millis() -> DateTime<Utc> {
+    Utc::now().trunc_subsecs(3)
 }
 
 /// Accepts what JavaScript's `new Date()` was given in practice: RFC 3339
 /// strings with or without fractional seconds (web, iOS) or epoch milliseconds.
-fn deserialize_js_date<'de, D: Deserializer<'de>>(deserializer: D) -> Result<DateTime, D::Error> {
+fn deserialize_js_date<'de, D: Deserializer<'de>>(deserializer: D) -> Result<DateTime<Utc>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Input {
@@ -133,20 +115,22 @@ fn deserialize_js_date<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Dat
         Millis(i64),
     }
 
-    match Input::deserialize(deserializer)? {
-        Input::Text(text) => chrono::DateTime::parse_from_rfc3339(&text)
-            .map(|date| DateTime::from_chrono(date.to_utc()))
-            .map_err(serde::de::Error::custom),
+    let date = match Input::deserialize(deserializer)? {
+        Input::Text(text) => DateTime::parse_from_rfc3339(&text)
+            .map(|date| date.to_utc())
+            .map_err(serde::de::Error::custom)?,
         // chrono's range lies within JavaScript's, so both can represent it.
-        Input::Millis(millis) => chrono::DateTime::from_timestamp_millis(millis)
-            .map(DateTime::from_chrono)
-            .ok_or_else(|| serde::de::Error::custom("timestamp out of range")),
-    }
+        Input::Millis(millis) => {
+            DateTime::from_timestamp_millis(millis).ok_or_else(|| serde::de::Error::custom("timestamp out of range"))?
+        }
+    };
+    // Like `new Date()`, which drops anything below milliseconds.
+    Ok(date.trunc_subsecs(3))
 }
 
 /// Formats like JavaScript's `Date.prototype.toISOString`, always with milliseconds.
-fn serialize_js_date<S: Serializer>(date: &DateTime, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_str(&date.to_chrono().format("%Y-%m-%dT%H:%M:%S%.3fZ"))
+fn serialize_js_date<S: Serializer>(date: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&date.format("%Y-%m-%dT%H:%M:%S%.3fZ"))
 }
 
 #[cfg(test)]
@@ -164,14 +148,15 @@ mod tests {
         let ios = parse("2026-12-09T10:00:00Z".into()).unwrap();
         assert_eq!(ios.last_modified.timestamp_millis() % 1000, 0);
         assert!(parse("yesterday".into()).is_err());
-        assert_eq!(
-            parse(1_765_274_400_000_i64.into())
-                .unwrap()
-                .last_modified
-                .timestamp_millis(),
-            1_765_274_400_000
-        );
+        let millis = parse(1_765_274_400_000_i64.into()).unwrap();
+        assert_eq!(millis.last_modified.timestamp_millis(), 1_765_274_400_000);
         assert!(parse(i64::MAX.into()).is_err());
+    }
+
+    #[test]
+    fn keeps_millisecond_precision_like_javascript() {
+        let micros = parse("2026-12-09T10:00:00.123456Z".into()).unwrap();
+        assert_eq!(micros.last_modified.timestamp_subsec_micros(), 123_000);
     }
 
     #[test]
