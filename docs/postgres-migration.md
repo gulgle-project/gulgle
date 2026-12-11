@@ -1,6 +1,6 @@
 # Moving the sync server from MongoDB to PostgreSQL
 
-Status: plan, not started.
+Status: plan approved, not started.
 
 ## Goal
 
@@ -110,9 +110,12 @@ Decisions:
   - The iOS app logs out on a 401. Its sessions already end after about
     10 minutes because it never refreshes, so the cutover costs iOS users at
     most one extra login.
-  - Alternative: keep `id text` holding the ObjectId hex and generate new
+  - Refresh tokens issued before the cutover must keep working. This is a
+    hard requirement: the importer maps their families to the new user ids,
+    and a test refreshes with an imported token.
+  - Rejected: keep `id text` holding the ObjectId hex and generate new
     ObjectIds in Rust. Nobody is logged out, but the schema keeps a
-    MongoDB-shaped key forever. Not recommended.
+    MongoDB-shaped key forever.
 - **Bangs stay JSON** (`jsonb`). Settings are always read and written whole,
   and serde already validates them. A `custom_bangs` table would add joins and
   ordering columns for no query that needs them.
@@ -304,12 +307,12 @@ infrastructure repo. Phase 5 is one PR in each.
   first success because of `import_state`, but the env var should still go
   away in phase 5.
 
-## Open questions
+## Decisions
 
-1. UUIDv7 ids (recommended) or keep the ObjectId hex as text ids, so that
-   nobody is logged out at the cutover?
-2. Import at startup (recommended) or as a separate one-off command run by
-   hand on the VPS?
-3. Should the old `apps/server` cutover (replace the Node server with
-   `apps/server-rs`) happen before this? It's a small, independent PR that
-   would let this one change `apps/server` directly.
+Approved on 2026-12-11:
+
+1. UUIDv7 user ids, as long as refresh tokens from before the cutover keep
+   working.
+2. Automatic import at startup.
+3. Removing the Node server (`apps/server`) is a separate PR, independent of
+   this one. This work stays in `apps/server-rs`.
