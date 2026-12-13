@@ -47,7 +47,11 @@ pnpm build
 server, or both. For a non-interactive, targeted command, use `pnpm dev:web`,
 `pnpm dev:server`, `pnpm build:web`, or `pnpm build:server`.
 
-`pnpm check` runs Oxfmt, Oxlint, and type-aware checks through VitePlus. Tests run with VitePlus's bundled Vitest, web builds use Vite, and server builds use the bundled tsdown packer.
+`pnpm check` runs Oxfmt, Oxlint, and type-aware checks through VitePlus. Tests run with VitePlus's bundled Vitest, and web builds use Vite.
+
+The sync server in `apps/server-rs` is written in Rust; `pnpm dev:server` and
+`pnpm build:server` run it through cargo. See its
+[README](apps/server-rs/README.md) for setup and tests.
 
 ## Acknowledgments
 
