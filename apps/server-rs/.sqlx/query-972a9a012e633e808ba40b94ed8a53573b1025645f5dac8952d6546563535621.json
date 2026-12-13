@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO settings (user_id, custom_bangs, default_bang, last_modified) VALUES ($1, $2, $3, $4)\n         ON CONFLICT (user_id) DO UPDATE\n             SET custom_bangs = excluded.custom_bangs,\n                 default_bang = excluded.default_bang,\n                 last_modified = excluded.last_modified\n             WHERE settings.last_modified <= excluded.last_modified\n         RETURNING user_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "972a9a012e633e808ba40b94ed8a53573b1025645f5dac8952d6546563535621"
+}

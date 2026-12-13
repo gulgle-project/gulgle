@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM refresh_token_families f\n         WHERE NOT EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.selector = f.current_selector)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f79ec6d15bb76058f75576123c2ff9cfb7d914abdda2cf8ff4ddc11be1d5076e"
+}
