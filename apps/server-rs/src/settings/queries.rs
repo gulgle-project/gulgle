@@ -3,11 +3,11 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::models::{BuiltInBang, CustomBang};
+use crate::models::{Bang, CustomBang};
 
 pub struct Settings {
     pub custom_bangs: Vec<CustomBang>,
-    pub default_bang: Option<BuiltInBang>,
+    pub default_bang: Option<Bang>,
     pub last_modified: DateTime<Utc>,
 }
 
@@ -15,7 +15,7 @@ pub async fn find(db: &PgPool, user_id: Uuid) -> sqlx::Result<Option<Settings>> 
     // jsonb columns decode to `serde_json::Value` unless the alias names a type.
     let row = sqlx::query!(
         r#"SELECT custom_bangs AS "custom_bangs: Json<Vec<CustomBang>>",
-                  default_bang AS "default_bang: Json<BuiltInBang>",
+                  default_bang AS "default_bang: Json<Bang>",
                   last_modified
            FROM settings WHERE user_id = $1"#,
         user_id,

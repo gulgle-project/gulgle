@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT custom_bangs AS \"custom_bangs: Json<Vec<CustomBang>>\",\n                  default_bang AS \"default_bang: Json<BuiltInBang>\",\n                  last_modified\n           FROM settings WHERE user_id = $1",
+  "query": "SELECT custom_bangs AS \"custom_bangs: Json<Vec<CustomBang>>\",\n                  default_bang AS \"default_bang: Json<Bang>\",\n                  last_modified\n           FROM settings WHERE user_id = $1",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "default_bang: Json<BuiltInBang>",
+        "name": "default_bang: Json<Bang>",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
@@ -48,5 +48,5 @@
       false
     ]
   },
-  "hash": "547a97f9bc2eea65d80d9b146447f8d569c96c2572e0f0a3da1e4fe18a8b3a29"
+  "hash": "b93562e0dab6799ec565676dbaef81ebc1c2836db422798bc6afcfdb7c97428f"
 }

@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_node_server_cookie_attributes() {
+    fn sets_the_cookie_attributes() {
         let jar = CookieJar::new(false, &HeaderMap::new());
         assert_eq!(
             jar.refresh("t"),

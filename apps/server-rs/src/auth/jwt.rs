@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::refresh::ACCESS_TOKEN_TTL;
 
-/// Same claim set as the Node server. The iOS app decodes this payload itself.
+/// The web client reads `exp` from the payload to refresh ahead of expiry.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Claims {
@@ -31,7 +31,7 @@ pub fn create_token(key: &[u8], user_id: &str) -> anyhow::Result<String> {
 /// Returns the user id of a valid, unexpired token.
 pub fn verify_token(key: &[u8], token: &str) -> Option<String> {
     let mut validation = Validation::new(Algorithm::HS256);
-    // Node's jsonwebtoken allowed no clock skew either.
+    // No clock skew allowance: access tokens are short-lived anyway.
     validation.leeway = 0;
     let key = DecodingKey::from_secret(key).ok()?;
     jsonwebtoken::decode::<Claims>(token, &key, &validation)
