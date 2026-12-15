@@ -9,9 +9,10 @@ use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::{self, github};
+use crate::db;
 use crate::error::not_found;
-use crate::handlers::{settings, user};
 use crate::state::SharedState;
+use crate::{settings, user};
 
 const SETTINGS_BODY_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -64,7 +65,7 @@ async fn log_request(request: Request, next: Next) -> Response {
 }
 
 async fn health(State(state): State<SharedState>) -> StatusCode {
-    match state.ping().await {
+    match db::ping(&state.db).await {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(error) => {
             tracing::error!("Health check failed: {error}");

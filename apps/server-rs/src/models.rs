@@ -1,21 +1,7 @@
-use bson::oid::ObjectId;
-use bson::{Bson, DateTime};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const PROVIDER_GITHUB: &str = "github";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct User {
-    #[serde(rename = "_id", skip_serializing_if = "Option::is_none")]
-    pub id: Option<ObjectId>,
-    pub provider: String,
-    /// A string, or a number for users created before ids were stored as strings.
-    pub external_id: Bson,
-    pub display_name: Option<String>,
-    pub email: Option<String>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -25,16 +11,21 @@ pub enum Platform {
     Ios,
 }
 
-/// One pending OAuth login, keyed by the `sso-auth-code` cookie.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuthEntity {
-    pub provider: String,
-    pub code_verifier: String,
-    pub auth_code: String,
-    #[serde(default)]
-    pub platform: Platform,
-    #[serde(rename = "createdAt")]
-    pub created_at: DateTime,
+impl Platform {
+    /// The value stored in `oauth_logins.platform`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::Ios => "ios",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Self {
+        match value {
+            "ios" => Self::Ios,
+            _ => Self::Web,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,20 +67,4 @@ impl<'de> Deserialize<'de> for True {
             false => Err(D::Error::custom("expected `true`")),
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Settings {
-    #[serde(rename = "_id", skip_serializing_if = "Option::is_none")]
-    pub id: Option<ObjectId>,
-    pub user_id: String,
-    #[serde(default)]
-    pub custom_bangs: Vec<CustomBang>,
-    // The Node server validated this with `z.union([BuiltIn, Custom])`, whose
-    // first (non-strict) member matched and stripped `c`, so a stored default
-    // bang never has it. Keep that: clients don't depend on it.
-    #[serde(default)]
-    pub default_bang: Option<BuiltInBang>,
-    pub last_modified: DateTime,
 }

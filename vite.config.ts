@@ -2,7 +2,8 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: ["apps/web/src/components/ui/**", "apps/web/src/const/kagi-bangs.ts"],
+    // apps/server-rs/.sqlx is written by `cargo sqlx prepare`.
+    ignorePatterns: ["apps/web/src/components/ui/**", "apps/web/src/const/kagi-bangs.ts", "apps/server-rs/.sqlx/**"],
     printWidth: 120,
   },
   lint: {
