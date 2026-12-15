@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use self::queries::Settings;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::models::{BuiltInBang, CustomBang};
+use crate::models::{Bang, CustomBang};
 use crate::state::SharedState;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -17,11 +17,8 @@ use crate::state::SharedState;
 pub struct SettingsDto {
     #[serde(default)]
     custom_bangs: Vec<CustomBang>,
-    // The Node server validated this with `z.union([BuiltIn, Custom])`, whose
-    // first (non-strict) member matched and stripped `c`, so a stored default
-    // bang never has it. Keep that: clients don't depend on it.
     #[serde(default)]
-    default_bang: Option<BuiltInBang>,
+    default_bang: Option<Bang>,
     #[serde(serialize_with = "serialize_js_date", deserialize_with = "deserialize_js_date")]
     last_modified: DateTime<Utc>,
 }
@@ -150,5 +147,19 @@ mod tests {
         };
         assert!(with(serde_json::json!([custom])).is_ok());
         assert!(with(serde_json::json!([bang])).is_err());
+    }
+
+    #[test]
+    fn keeps_a_custom_default_bang_custom() {
+        let bang = serde_json::json!({ "t": "x", "s": "X", "u": "https://x/{{{s}}}", "d": "x" });
+        let mut custom = bang.clone();
+        custom["c"] = true.into();
+        for default_bang in [bang, custom] {
+            let dto: SettingsDto = serde_json::from_value(serde_json::json!({
+                "defaultBang": default_bang, "lastModified": "2026-12-09T10:00:00Z"
+            }))
+            .unwrap();
+            assert_eq!(serde_json::to_value(&dto).unwrap()["defaultBang"], default_bang);
+        }
     }
 }

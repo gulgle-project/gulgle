@@ -22,8 +22,7 @@ pub struct Config {
     /// Overridable so tests can point the OAuth flow at a mock server.
     pub github_oauth_url: String,
     pub github_api_url: String,
-    /// `NODE_ENV` unset or `development`. Kept under the Node name so the
-    /// deployed environment works unchanged.
+    /// `DEV_MODE=true`: cookies may omit `Secure` on plain-HTTP requests.
     pub dev_env: bool,
 }
 
@@ -45,7 +44,6 @@ impl Config {
         let listen_port = require("LISTEN_PORT")?
             .parse()
             .context("LISTEN_PORT must be a number")?;
-        let node_env = lookup("NODE_ENV");
 
         Ok(Self {
             listen_host: require("LISTEN_HOST")?,
@@ -59,7 +57,7 @@ impl Config {
             github_client_secret: require("GITHUB_CLIENT_SECRET")?,
             github_oauth_url: lookup("GITHUB_OAUTH_URL").unwrap_or_else(|| "https://github.com".into()),
             github_api_url: lookup("GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()),
-            dev_env: matches!(node_env.as_deref(), None | Some("development")),
+            dev_env: lookup("DEV_MODE").as_deref() == Some("true"),
         })
     }
 }
@@ -102,7 +100,7 @@ mod tests {
     fn decodes_a_base64_jwt_secret() {
         let config = Config::from_lookup(lookup_with("VHhEwqgRNZWwYZCl8aOfQ/VDVIl+yBuQtR+VbdUMxmA=")).unwrap();
         assert_eq!(config.jwt_key.len(), 32);
-        assert!(config.dev_env);
+        assert!(!config.dev_env);
     }
 
     #[test]

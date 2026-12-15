@@ -50,6 +50,14 @@ pub struct CustomBang {
     pub c: True,
 }
 
+/// A default bang: a custom one keeps its `c` flag.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Bang {
+    Custom(CustomBang),
+    BuiltIn(BuiltInBang),
+}
+
 /// The literal `true`, like Zod's `z.literal(true)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct True;

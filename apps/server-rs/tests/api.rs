@@ -342,7 +342,7 @@ async fn deleting_the_account_removes_all_data_and_is_idempotent(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn unknown_routes_and_methods_are_404_and_health_checks_the_database(db: PgPool) {
+async fn unknown_routes_are_404_and_health_checks_the_database(db: PgPool) {
     let app = TestApp::new(db).await;
     let missing = app.get("/nope", None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
@@ -350,7 +350,7 @@ async fn unknown_routes_and_methods_are_404_and_health_checks_the_database(db: P
     let wrong_method = app
         .send(request(Method::PATCH, "/api/settings/v1.0", None, Body::empty()))
         .await;
-    assert_eq!(wrong_method.status, StatusCode::NOT_FOUND);
+    assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(app.get("/healthz", None).await.status, StatusCode::NO_CONTENT);
 }
 
