@@ -21,6 +21,17 @@ We solved this by doing all of the work client side. After you've went to https:
 - Settings import & export: Users can backup their data (custom bangs, default bang) in JSON format.
 - Automated Bang List Updates: A GitHub Actions workflow is set up to automatically fetch and update the list of default bangs from ~~DuckDuckGo~~ Kagi on a monthly basis.
 
+## Custom bang parameters
+
+Create a custom bang with trigger `ghpr` and URL `https://github.com/{1}/pull/{2}`.
+Typing `!ghpr gulgle-project/gulgle 42` opens `https://github.com/gulgle-project/gulgle/pull/42`.
+
+- `{1}`, `{2}`, and so on select words separated by whitespace. You can repeat or reorder them.
+- `{*}` takes all words after the highest numbered placeholder. For example, with `https://github.com/{1}/issues?q={*}`, the input `!issues owner/repo login bug` searches that repository for `login bug`.
+- `{query}`, `%s`, and `{{{s}}}` insert the full query without the bang.
+
+A missing numbered argument or an empty search opens the site's homepage. URLs without placeholders always open as written.
+
 ## Chrome extension
 
 Build the unpacked Manifest V3 extension with:

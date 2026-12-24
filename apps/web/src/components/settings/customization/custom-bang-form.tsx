@@ -66,9 +66,6 @@ function CustomBangForm({
       {showHeading ? (
         <div>
           <h3 className="text-lg font-semibold">{bang ? "Edit" : "Add"} Custom Bang</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Use %s in the URL where the search query should be inserted.
-          </p>
         </div>
       ) : null}
       <div>
@@ -102,12 +99,18 @@ function CustomBangForm({
               URL
             </Label>
             <Input
+              aria-describedby={`${fieldIdPrefix}-url-help`}
               id={`${fieldIdPrefix}-url`}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://example.com/search?q=%s"
               type="text"
               value={url}
             />
+            <p className="text-sm text-muted-foreground" id={`${fieldIdPrefix}-url-help`}>
+              Use <code>%s</code> or <code>{"{query}"}</code> for the full query, <code>{"{1}"}</code>,{" "}
+              <code>{"{2}"}</code> for individual words, and <code>{"{*}"}</code> for the remaining words. Example:{" "}
+              <code className="break-all">{"https://github.com/{1}/pull/{2}"}</code>
+            </p>
           </div>
           <div className="sm:col-span-2">
             <div className={bang ? "grid grid-cols-2 gap-2" : "grid grid-cols-1"}>
