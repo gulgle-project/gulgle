@@ -11,8 +11,6 @@ pub struct Config {
     pub listen_host: String,
     pub listen_port: u16,
     pub database_url: String,
-    /// Set during the move from MongoDB: the database to import at startup.
-    pub mongo_import_url: Option<String>,
     pub base_url: String,
     pub base_frontend_url: String,
     /// HS256 key: the base64-decoded `JWT_SECRET`.
@@ -51,7 +49,6 @@ impl Config {
             listen_host: require("LISTEN_HOST")?,
             listen_port,
             database_url: require("DATABASE_URL")?,
-            mongo_import_url: lookup("MONGO_IMPORT_URL").filter(|value| !value.is_empty()),
             base_url: require("BASE_URL")?,
             base_frontend_url: require("BASE_FRONTEND_URL")?,
             jwt_key: decode_jwt_secret(&require("JWT_SECRET")?)?,

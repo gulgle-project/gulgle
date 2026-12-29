@@ -116,8 +116,7 @@ jobs:
         with:
           cache-workspaces: apps/server-rs
 
-      # Postgres, and MongoDB for the import tests.
-      - name: Start databases
+      - name: Start Postgres
         run: docker compose up -d --wait
 
       - name: Check formatting

@@ -378,7 +378,7 @@ async fn cors_allows_only_the_frontend_origin_with_credentials(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn access_tokens_for_mongodb_user_ids_are_rejected_so_clients_refresh(db: PgPool) {
+async fn access_tokens_without_a_uuid_are_rejected(db: PgPool) {
     let app = TestApp::new(db).await;
     let legacy = jwt::create_token(JWT_KEY, "6740a1b2c3d4e5f601234567").unwrap();
     assert_eq!(
