@@ -15,8 +15,8 @@ cargo run                     # or `pnpm dev:server` from the repository root
 ```
 
 Configuration comes from the environment, then `.env.local` and `.env`; see
-`.env.template`. Migrations in `migrations/` run at startup. Cookies get the
-`Secure` attribute unless `NODE_ENV` is unset or `development`.
+`.env.template`. Migrations in `migrations/` run at startup. Cookies always get
+the `Secure` attribute, except on plain-HTTP requests when `DEV_MODE=true`.
 
 Set `POSTGRES_PORT` for `docker compose` if port 5432 is taken, and use that
 port in `DATABASE_URL`.

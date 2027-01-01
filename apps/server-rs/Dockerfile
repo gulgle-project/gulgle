@@ -26,12 +26,9 @@ RUN touch src/main.rs src/lib.rs && \
 
 FROM gcr.io/distroless/cc-debian13
 
-# Cookies get the Secure attribute unless NODE_ENV is unset or "development".
-ENV NODE_ENV=production
-
 COPY --from=builder /app/target/release/gulgle-server /usr/local/bin/gulgle-server
 
-# Same uid as the Node image.
+# A fixed non-root user.
 USER 10000:10000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

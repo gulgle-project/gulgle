@@ -47,9 +47,7 @@ pub fn router(state: SharedState) -> anyhow::Result<Router> {
                 .layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
         .route("/healthz", get(health))
-        // Like the Node server, an unsupported method is a plain 404.
         .fallback(async || not_found())
-        .method_not_allowed_fallback(async || not_found())
         .layer(cors)
         .layer(CatchPanicLayer::custom(|_| {
             tracing::error!("Request handler panicked");
