@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use anyhow::Context;
 use gulgle_server::config::Config;
-use gulgle_server::import::import_from_mongo;
 use gulgle_server::routes::router;
 use gulgle_server::state::{AppState, SharedState};
 use tokio::net::TcpListener;
@@ -31,13 +30,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Creating server...");
     let config = Config::from_env()?;
     let address = (config.listen_host.clone(), config.listen_port);
-    let import_url = config.mongo_import_url.clone();
     let state = AppState::connect(config).await?;
-    if let Some(url) = import_url {
-        import_from_mongo(&state.db, &url)
-            .await
-            .context("importing from MongoDB")?;
-    }
     tokio::spawn(delete_expired_regularly(state.clone()));
     let app = router(state)?;
 

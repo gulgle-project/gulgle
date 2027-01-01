@@ -17,9 +17,7 @@ use self::cookies::{CookieJar, REFRESH_COOKIE, get_cookie};
 use crate::error::AppError;
 use crate::state::SharedState;
 
-/// The user id from a valid `Authorization: Bearer <jwt>` header. Tokens
-/// with an id that is not a UUID were issued for MongoDB ids before the move
-/// to Postgres; the client refreshes them.
+/// The user id from a valid `Authorization: Bearer <jwt>` header.
 pub struct AuthUser(pub Uuid);
 
 impl FromRequestParts<SharedState> for AuthUser {

@@ -68,7 +68,6 @@ impl TestApp {
             listen_host: "127.0.0.1".into(),
             listen_port: 0,
             database_url: String::new(),
-            mongo_import_url: None,
             base_url: "http://localhost:8080".into(),
             base_frontend_url: FRONTEND.into(),
             jwt_key: JWT_KEY.to_vec(),
